@@ -86,7 +86,10 @@ fn run(args: RunArgs) -> Result<u8, String> {
     let start = Instant::now();
     let limits = cgroup::Limits { memory_bytes: args.memory, cpus: args.cpus, pids: args.pids };
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let name = format!("run-{}-{nanos}", std::process::id());
+    // Unique per run: pid + per-process counter + time.
+    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("run-{}-{seq}-{nanos}", std::process::id());
     let cg = cgroup::Cgroup::create(&name, &limits).map_err(|e| format!("cgroup: {e}"))?;
 
     let cfg = sandbox::Config {

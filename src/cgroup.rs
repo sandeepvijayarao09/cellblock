@@ -46,15 +46,29 @@ fn write(path: &Path, value: &str) -> io::Result<()> {
 impl Cgroup {
     pub fn create(name: &str, limits: &Limits) -> io::Result<Cgroup> {
         let root = Path::new(ROOT);
-        if !root.exists() {
-            fs::create_dir(root)?;
+        // Several cellblock processes can start at once (the tests run 4 at a
+        // time). A check-then-create here races: both see no root, one gets
+        // EEXIST. Treat "already exists" as success.
+        match fs::create_dir(root) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
         }
         // A cgroup can only use a controller its parent enables for children.
         // /sys/fs/cgroup already delegates these to its children on Ubuntu 24.04.
         write(&root.join("cgroup.subtree_control"), "+memory +pids +cpu")?;
 
         let path = root.join(name);
-        fs::create_dir(&path)?;
+        match fs::create_dir(&path) {
+            Ok(()) => {}
+            // A leftover from an earlier run that died before destroy(). An
+            // empty cgroup can be removed; a busy one makes this fail loudly.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                fs::remove_dir(&path)?;
+                fs::create_dir(&path)?;
+            }
+            Err(e) => return Err(e),
+        }
         let cg = Cgroup { dir: open_dir(&path)?, path };
 
         cg.set("memory.max", &limits.memory_bytes.to_string())?;
